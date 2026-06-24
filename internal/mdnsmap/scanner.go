@@ -61,6 +61,8 @@ func (s *Scanner) Scan() (Result, error) {
 	for time.Now().Before(deadline) {
 		now := time.Now()
 		if now.After(nextQueryAt) || now.Equal(nextQueryAt) {
+			// mDNS 测绘采用两段式发现：先问 _services._dns-sd._udp.local，
+			// 拿到具体服务类型后再继续追问该类型下的服务实例。
 			queries := mapKeys(queued)
 			for _, q := range queries {
 				if err := sendPTRQueries(conns, addr, q); err != nil {
@@ -84,6 +86,8 @@ func (s *Scanner) Scan() (Result, error) {
 			if err := msg.Unpack(buf[:n]); err != nil {
 				continue
 			}
+			// 回包中可能同时包含 PTR/SRV/TXT/A/AAAA，collector 会把它们按
+			// 服务实例名和主机名关联起来，并返回新发现的服务类型继续查询。
 			for _, serviceType := range collector.addMessage(msg) {
 				queued[serviceType] = struct{}{}
 			}
@@ -106,6 +110,7 @@ func listenMDNSIPv4(addr *net.UDPAddr) ([]*net.UDPConn, error) {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagMulticast == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
+		// 按网卡加入组播，避免多网卡环境只监听到默认路由所在网卡的响应。
 		conn, err := net.ListenMulticastUDP("udp4", &iface, addr)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", iface.Name, err))

@@ -66,6 +66,8 @@ func (c *recordCollector) addRecord(rr dns.RR) []string {
 	case *dns.PTR:
 		name := normalizeDNSName(v.Hdr.Name)
 		ptr := normalizeDNSName(v.Ptr)
+		// _services._dns-sd._udp.local 的 PTR 指向服务类型，例如 _http._tcp.local。
+		// 新服务类型会被返回给扫描器，后续继续查询该类型下的实例。
 		if isServiceType(ptr) {
 			c.ptrAnswers[trimDot(ptr)] = struct{}{}
 			if _, ok := c.serviceTypes[ptr]; !ok {
@@ -73,6 +75,7 @@ func (c *recordCollector) addRecord(rr dns.RR) []string {
 				return []string{ptr}
 			}
 		}
+		// 服务类型的 PTR 指向具体实例，例如 slw-nas._qdiscover._tcp.local。
 		if isServiceType(name) {
 			inst := normalizeDNSName(v.Ptr)
 			if _, ok := c.instances[inst]; !ok {
@@ -167,6 +170,8 @@ func (c *recordCollector) buildService(inst serviceInstance, cfg Config) *Servic
 		port = srv.Port
 		host = srv.Target
 	} else {
+		// _device-info._tcp.local 等记录可能只有 PTR/TXT，没有 SRV 端口。
+		// 这里按实例名推断主机名，尽量保留设备型号等有价值的 banner 信息。
 		host = inferHostFromInstance(name)
 	}
 
@@ -199,6 +204,8 @@ func (c *recordCollector) buildService(inst serviceInstance, cfg Config) *Servic
 		TTL:      ttl,
 		TXT:      append([]string(nil), txt.Fields...),
 	}
+	// banner 是资产识别的核心输出：SRV 提供端口和主机，A/AAAA 提供地址，
+	// TXT 提供型号、固件、路径等厂商扩展字段。
 	svc.Banner = buildBanner(svc)
 	return &svc
 }
@@ -288,6 +295,7 @@ func isServiceType(name string) bool {
 	if len(labels) != 3 {
 		return false
 	}
+	// 必须按 label 判断服务类型，不能只看后缀；服务实例本身也会以 ._tcp.local 结尾。
 	return strings.HasPrefix(labels[0], "_") &&
 		(labels[1] == "_tcp" || labels[1] == "_udp") &&
 		labels[2] == "local"
